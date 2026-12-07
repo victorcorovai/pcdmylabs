@@ -1,219 +1,158 @@
-import javax.swing.*;
-import java.awt.*;
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.Random;
-import java.util.concurrent.Phaser;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 
-public class PCDlab6 extends JFrame {
+public class PCDlab6 {
 
-    private static final int PRODUCERS_COUNT = 3;
-    private static final int CONSUMERS_COUNT = 4;
-    private static final int TARGET_TOTAL = 45;
-    private static final int CAPACITY = 5;
+    private static final int PRODUCERS_COUNT = 3; // X = 3
+    private static final int CONSUMERS_COUNT = 4; // Y = 4
+    private static final int TOTAL_OBJECTS = 45;  // Z = 45
+    private static final int WAREHOUSE_CAPACITY = 5; // D = 5
 
-    private final JTextArea logArea = new JTextArea();
-    private final JProgressBar storageBar = new JProgressBar(0, CAPACITY);
-    private final JLabel statsLabel = new JLabel("Произведено: 0 / " + TARGET_TOTAL + " | Потреблено: 0 / " + TARGET_TOTAL);
-    private final JButton startButton = new JButton("Запустить (Вариант 2)");
+    public static void main(String[] args) throws InterruptedException {
+        Warehouse warehouse = new Warehouse(WAREHOUSE_CAPACITY, TOTAL_OBJECTS);
+        List<Thread> threads = new ArrayList<>();
 
-    public PCDlab6() {
-        setTitle("ЛР №6 — Вариант 2 (Нечетные числа, D=5, Z=45)");
-        setSize(680, 480);
-        setDefaultCloseOperation(EXIT_ON_CLOSE);
-        setLocationRelativeTo(null);
-        setLayout(new BorderLayout(10, 10));
-
-        JPanel topPanel = new JPanel(new GridLayout(2, 1, 5, 5));
-        topPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 0, 10));
-        storageBar.setStringPainted(true);
-        storageBar.setString("Склад: 0 / " + CAPACITY);
-        statsLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
-        topPanel.add(statsLabel);
-        topPanel.add(storageBar);
-
-        logArea.setEditable(false);
-        logArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        JScrollPane scrollPane = new JScrollPane(logArea);
-        scrollPane.setBorder(BorderFactory.createEmptyBorder(0, 10, 0, 10));
-
-        JPanel bottomPanel = new JPanel();
-        startButton.addActionListener(e -> startSimulation());
-        bottomPanel.add(startButton);
-
-        add(topPanel, BorderLayout.NORTH);
-        add(scrollPane, BorderLayout.CENTER);
-        add(bottomPanel, BorderLayout.SOUTH);
-    }
-
-    private void log(String text) {
-        SwingUtilities.invokeLater(() -> {
-            logArea.append(text + "\n");
-            logArea.setCaretPosition(logArea.getDocument().getLength());
-        });
-    }
-
-    private void updateUIState(int currentSize, int produced, int consumed) {
-        SwingUtilities.invokeLater(() -> {
-            storageBar.setValue(currentSize);
-            storageBar.setString("Склад: " + currentSize + " / " + CAPACITY);
-            statsLabel.setText("Произведено: " + produced + " / " + TARGET_TOTAL + " | Потреблено: " + consumed + " / " + TARGET_TOTAL);
-        });
-    }
-
-    private void startSimulation() {
-        startButton.setEnabled(false);
-        logArea.setText("");
-        updateUIState(0, 0, 0);
-
-        new Thread(() -> {
-            Depot depot = new Depot();
-            Phaser phaser = new Phaser(PRODUCERS_COUNT + CONSUMERS_COUNT);
-
-            Thread[] producers = new Thread[PRODUCERS_COUNT];
-            Thread[] consumers = new Thread[CONSUMERS_COUNT];
-
-            for (int i = 0; i < PRODUCERS_COUNT; i++) {
-                producers[i] = new Producer(depot, phaser, "Производитель-" + (i + 1));
-            }
-            for (int i = 0; i < CONSUMERS_COUNT; i++) {
-                consumers[i] = new Consumer(depot, phaser, "Потребитель-" + (i + 1));
-            }
-
-            for (Thread p : producers) p.start();
-            for (Thread c : consumers) c.start();
-
-            try {
-                for (Thread p : producers) p.join();
-                for (Thread c : consumers) c.join();
-            } catch (InterruptedException ignored) {}
-
-            log("=== ГОТОВО: произведено и потреблено " + TARGET_TOTAL + " нечетных чисел ===");
-            SwingUtilities.invokeLater(() -> startButton.setEnabled(true));
-        }).start();
-    }
-
-    class Depot {
-        private final Deque<Integer> buffer = new ArrayDeque<>(CAPACITY);
-        private final ReentrantLock lock = new ReentrantLock(true);
-        private final Random rnd = new Random();
-        private int producedTotal = 0;
-        private int consumedTotal = 0;
-        volatile boolean done = false;
-
-        private Integer generateItem() {
-            return rnd.nextInt(50) * 2 + 1;
+        for (int i = 1; i <= PRODUCERS_COUNT; i++) {
+            Thread producer = new Thread(new Producer(warehouse), "Производитель-" + i);
+            threads.add(producer);
+            producer.start();
         }
 
-        boolean tryProduce(String name) {
-            lock.lock();
-            try {
-                if (producedTotal >= TARGET_TOTAL || buffer.size() == CAPACITY) {
+        for (int i = 1; i <= CONSUMERS_COUNT; i++) {
+            Thread consumer = new Thread(new Consumer(warehouse), "Потребитель-" + i);
+            threads.add(consumer);
+            consumer.start();
+        }
+
+        for (Thread thread : threads) {
+            thread.join();
+        }
+
+        System.out.println("=== Работа завершена. Произведено: " + warehouse.getProducedCount()
+                + ", потреблено: " + warehouse.getConsumedCount() + " ===");
+    }
+
+    static class Warehouse {
+        private final int capacity;
+        private final int targetTotal;
+        private final List<Integer> storage = new ArrayList<>();
+
+        private int producedCount = 0;
+        private int consumedCount = 0;
+        private boolean fillingPhase = true;
+
+        public Warehouse(int capacity, int targetTotal) {
+            this.capacity = capacity;
+            this.targetTotal = targetTotal;
+        }
+
+        public synchronized boolean produce(int oddNumber, String producerName) throws InterruptedException {
+            while (!fillingPhase || producedCount >= targetTotal) {
+                if (producedCount >= targetTotal && storage.isEmpty()) {
                     return false;
                 }
-                int value = generateItem();
-                buffer.addLast(value);
-                producedTotal++;
-                int size = buffer.size();
-
-                log(String.format("%-16s положил %-4d | Склад: %d/%d | Всего произв.: %d",
-                        name, value, size, CAPACITY, producedTotal));
-                updateUIState(size, producedTotal, consumedTotal);
-
-                if (size == CAPACITY) {
-                    log(">>> СКЛАД ПОЛОН (" + size + "/" + CAPACITY + ") — переход к потреблению <<<");
-                }
-                return true;
-            } finally {
-                lock.unlock();
+                wait();
             }
+
+            int remainingToTarget = targetTotal - producedCount;
+            int batchTarget = Math.min(capacity, remainingToTarget);
+
+            if (storage.size() < batchTarget) {
+                storage.add(oddNumber);
+                producedCount++;
+                System.out.printf("[%s] произвел нечётное число: %d | На складе: %d/%d | Всего произведено: %d/%d%n",
+                        producerName, oddNumber, storage.size(), batchTarget, producedCount, targetTotal);
+
+                if (storage.size() == batchTarget) {
+                    System.out.println(">>> СКЛАД ПОЛОН (объектов: " + storage.size() + "). Переход к потреблению.");
+                    fillingPhase = false;
+                }
+
+                notifyAll();
+                return true;
+            }
+
+            return producedCount < targetTotal;
         }
 
-        boolean tryConsume(String name) {
-            lock.lock();
-            try {
-                if (buffer.isEmpty()) {
-                    return false;
+        public synchronized Integer consume(String consumerName) throws InterruptedException {
+            while (fillingPhase || storage.isEmpty()) {
+                if (consumedCount >= targetTotal) {
+                    return null;
                 }
-                int value = buffer.removeFirst();
-                consumedTotal++;
-                int size = buffer.size();
-
-                log(String.format("%-16s забрал  %-4d | Склад: %d/%d | Всего потр.:   %d",
-                        name, value, size, CAPACITY, consumedTotal));
-                updateUIState(size, producedTotal, consumedTotal);
-
-                if (size == 0) {
-                    log("<<< СКЛАД ПУСТ (0/" + CAPACITY + ") — переход к производству >>>");
-                }
-                if (consumedTotal >= TARGET_TOTAL && size == 0) {
-                    done = true;
-                }
-                return true;
-            } finally {
-                lock.unlock();
+                wait();
             }
+
+            int item = storage.remove(storage.size() - 1);
+            consumedCount++;
+            System.out.printf("[%s] потребил число: %d | Осталось на складе: %d | Всего потреблено: %d/%d%n",
+                    consumerName, item, storage.size(), consumedCount, targetTotal);
+
+            if (storage.isEmpty()) {
+                System.out.println(">>> СКЛАД ПУСТ. Переход к производству.");
+                if (producedCount < targetTotal) {
+                    fillingPhase = true;
+                }
+            }
+
+            notifyAll();
+            return item;
+        }
+
+        public synchronized int getProducedCount() {
+            return producedCount;
+        }
+
+        public synchronized int getConsumedCount() {
+            return consumedCount;
         }
     }
 
-    static class Producer extends Thread {
-        private final Depot depot;
-        private final Phaser phaser;
+    static class Producer implements Runnable {
+        private final Warehouse warehouse;
 
-        Producer(Depot depot, Phaser phaser, String name) {
-            super(name);
-            this.depot = depot;
-            this.phaser = phaser;
+        public Producer(Warehouse warehouse) {
+            this.warehouse = warehouse;
         }
 
         @Override
         public void run() {
             try {
-                while (!depot.done) {
-                    if (phaser.getPhase() % 2 == 0) {
-                        while (!depot.done && depot.tryProduce(getName())) {
-                            Thread.sleep(60);
-                        }
+                while (true) {
+                    int randomOdd = ThreadLocalRandom.current().nextInt(0, 500) * 2 + 1;
+                    boolean ok = warehouse.produce(randomOdd, Thread.currentThread().getName());
+                    if (!ok) {
+                        break;
                     }
-                    phaser.arriveAndAwaitAdvance();
+                    Thread.sleep(ThreadLocalRandom.current().nextInt(20, 80));
                 }
-            } catch (InterruptedException ignored) {
-            } finally {
-                try { phaser.arriveAndDeregister(); } catch (IllegalStateException ignored) {}
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
     }
 
-    static class Consumer extends Thread {
-        private final Depot depot;
-        private final Phaser phaser;
+    static class Consumer implements Runnable {
+        private final Warehouse warehouse;
 
-        Consumer(Depot depot, Phaser phaser, String name) {
-            super(name);
-            this.depot = depot;
-            this.phaser = phaser;
+        public Consumer(Warehouse warehouse) {
+            this.warehouse = warehouse;
         }
 
         @Override
         public void run() {
             try {
-                while (!depot.done) {
-                    if (phaser.getPhase() % 2 == 1) {
-                        while (!depot.done && depot.tryConsume(getName())) {
-                            Thread.sleep(80);
-                        }
+                while (true) {
+                    Integer item = warehouse.consume(Thread.currentThread().getName());
+                    if (item == null) {
+                        break;
                     }
-                    phaser.arriveAndAwaitAdvance();
+                    Thread.sleep(ThreadLocalRandom.current().nextInt(20, 80));
                 }
-            } catch (InterruptedException ignored) {
-            } finally {
-                try { phaser.arriveAndDeregister(); } catch (IllegalStateException ignored) {}
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
-    }
-
-    public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> new PCDlab6().setVisible(true));
     }
 }
